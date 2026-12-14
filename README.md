@@ -41,6 +41,25 @@ See [Connection setup](docs/connection.md) for localhost-only OBS servers.
 | [Entities and controls](docs/controls.md) | Status entities and service names |
 | [Template overlays](docs/overlays.md) | Template sources, output and Browser Source setup |
 
+## Nix
+
+The flake packages the integration for NixOS. Add it to
+`services.home-assistant.customComponents`:
+
+```nix
+{
+  inputs.obs-studio.url = "github:pschmitt/homeassistant-obs-studio";
+
+  # in a NixOS module
+  services.home-assistant.customComponents = [
+    inputs.obs-studio.packages.${pkgs.stdenv.hostPlatform.system}.obs_studio
+  ];
+}
+```
+
+Or apply `inputs.obs-studio.overlays.default` and use
+`pkgs.home-assistant-custom-components.obs_studio`.
+
 ## License
 
 [GPL-3.0](LICENSE). The OBS Studio logo belongs to OBS Project contributors and
