@@ -18,6 +18,8 @@ CONF_WS_PORT = "ws_port"
 CONF_WS_PASSWORD = "ws_password"
 CONF_SSH_ENABLED = "ssh_enabled"
 CONF_SSH_HOST = "ssh_host"
+# Config entry id of an SSH Host (ssh_host integration); replaces the other SSH fields.
+CONF_SSH_HOST_ENTRY = "ssh_host_entry"
 CONF_SSH_PORT = "ssh_port"
 CONF_SSH_USERNAME = "ssh_username"
 CONF_SSH_KEY_PATH = "ssh_key_path"

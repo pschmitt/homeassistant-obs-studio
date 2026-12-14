@@ -13,6 +13,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.selector import (
     BooleanSelector,
+    ConfigEntrySelector,
+    ConfigEntrySelectorConfig,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -30,6 +32,7 @@ from .const import (
     CONF_OBS_REMOTE_HOST,
     CONF_SSH_ENABLED,
     CONF_SSH_HOST,
+    CONF_SSH_HOST_ENTRY,
     CONF_SSH_KEY_CONTENT,
     CONF_SSH_KEY_PATH,
     CONF_SSH_KNOWN_HOSTS,
@@ -56,7 +59,7 @@ from .const import (
     MIN_SCAN_INTERVAL,
 )
 from .exceptions import OBSAuthError, OBSConnectionError, OBSSSHError
-from .ssh_tunnel import OBSSSHTunnel
+from .ssh_tunnel import OBSSSHTunnel, SshHostTunnel, build_tunnel
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -66,21 +69,11 @@ async def _async_validate(hass: HomeAssistant, data: dict[str, Any]) -> None:
     ws_host: str = data[CONF_HOST]
     ws_port: int = int(data.get(CONF_WS_PORT, DEFAULT_WS_PORT))
     password: str = data.get(CONF_WS_PASSWORD, "")
-    ssh_tunnel: OBSSSHTunnel | None = None
+    ssh_tunnel: OBSSSHTunnel | SshHostTunnel | None = None
 
     try:
-        if data.get(CONF_SSH_ENABLED, DEFAULT_SSH_ENABLED):
-            ssh_host = data.get(CONF_SSH_HOST) or ws_host
-            ssh_tunnel = OBSSSHTunnel(
-                ssh_host=ssh_host,
-                ssh_port=int(data.get(CONF_SSH_PORT, DEFAULT_SSH_PORT)),
-                ssh_username=data.get(CONF_SSH_USERNAME, DEFAULT_SSH_USERNAME),
-                ssh_key_path=data.get(CONF_SSH_KEY_PATH) or DEFAULT_SSH_KEY_PATH,
-                ssh_key_content=data.get(CONF_SSH_KEY_CONTENT) or None,
-                ssh_known_hosts=data.get(CONF_SSH_KNOWN_HOSTS) or None,
-                obs_remote_host=data.get(CONF_OBS_REMOTE_HOST, DEFAULT_OBS_REMOTE_HOST),
-                obs_remote_port=ws_port,
-            )
+        ssh_tunnel = build_tunnel(hass, data, ws_host, ws_port)
+        if ssh_tunnel is not None:
             local_port = await ssh_tunnel.async_start()
             ws_host = "127.0.0.1"
             ws_port = local_port
@@ -92,53 +85,108 @@ async def _async_validate(hass: HomeAssistant, data: dict[str, Any]) -> None:
             await ssh_tunnel.async_stop()
 
 
+# Collapsed section with the integration's own SSH settings, used when no SSH
+# Host device is selected. Stored flat in the entry data.
+SECTION_SSH_MANUAL = "ssh_manual"
+
+
+def _flatten(user_input: dict[str, Any]) -> dict[str, Any]:
+    """Merge the manual SSH section into the top level; record a cleared SSH Host."""
+    data = {k: v for k, v in user_input.items() if k != SECTION_SSH_MANUAL}
+    data.update(user_input.get(SECTION_SSH_MANUAL) or {})
+    data[CONF_SSH_HOST_ENTRY] = data.get(CONF_SSH_HOST_ENTRY) or ""
+    return data
+
+
+class _NoSshServer(Exception):
+    """SSH is enabled but neither an SSH Host device nor an SSH host is set."""
+
+
+def _resolve_host(hass: HomeAssistant, data: dict[str, Any]) -> None:
+    """Fill CONF_HOST when tunnelling: the form then only asks for the SSH server.
+
+    The OBS host field is hidden while SSH is on; CONF_HOST is set to the SSH
+    server so the unique id and the legacy tunnel keep working.
+    """
+    if not data.get(CONF_SSH_ENABLED, DEFAULT_SSH_ENABLED):
+        return
+    server = ""
+    if entry_id := data.get(CONF_SSH_HOST_ENTRY):
+        entry = hass.config_entries.async_get_entry(entry_id)
+        server = entry.data.get(CONF_HOST, "") if entry else ""
+    else:
+        server = (data.get(CONF_SSH_HOST) or "").strip()
+    if not server:
+        raise _NoSshServer
+    data[CONF_HOST] = server
+
+
 def _connection_schema(defaults: dict[str, Any], *, password_optional: bool = False) -> dict:
     pw_key = vol.Optional(CONF_WS_PASSWORD) if password_optional else vol.Required(CONF_WS_PASSWORD)
     return {
-        vol.Required(CONF_HOST, default=defaults.get(CONF_HOST, "")): TextSelector(),
-        vol.Required(
-            CONF_WS_PORT, default=defaults.get(CONF_WS_PORT, DEFAULT_WS_PORT)
-        ): NumberSelector(NumberSelectorConfig(min=1, max=65535, mode=NumberSelectorMode.BOX)),
-        pw_key: TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
         vol.Required(
             CONF_SSH_ENABLED,
             default=defaults.get(CONF_SSH_ENABLED, DEFAULT_SSH_ENABLED),
         ): BooleanSelector(),
-        data_entry_flow.Optional(
-            CONF_SSH_HOST,
-            default=defaults.get(CONF_SSH_HOST, ""),
-            visible={"field": CONF_SSH_ENABLED, "value": True},
-        ): TextSelector(),
         data_entry_flow.Required(
-            CONF_SSH_PORT,
-            default=defaults.get(CONF_SSH_PORT, DEFAULT_SSH_PORT),
-            visible={"field": CONF_SSH_ENABLED, "value": True},
-        ): NumberSelector(NumberSelectorConfig(min=1, max=65535, mode=NumberSelectorMode.BOX)),
-        data_entry_flow.Required(
-            CONF_SSH_USERNAME,
-            default=defaults.get(CONF_SSH_USERNAME, DEFAULT_SSH_USERNAME),
-            visible={"field": CONF_SSH_ENABLED, "value": True},
+            CONF_HOST,
+            default=defaults.get(CONF_HOST, ""),
+            visible={"field": CONF_SSH_ENABLED, "value": False},
         ): TextSelector(),
-        data_entry_flow.Optional(
-            CONF_SSH_KEY_PATH,
-            default=defaults.get(CONF_SSH_KEY_PATH, DEFAULT_SSH_KEY_PATH),
-            visible={"field": CONF_SSH_ENABLED, "value": True},
-        ): TextSelector(),
-        data_entry_flow.Optional(
-            CONF_SSH_KEY_CONTENT,
-            default=defaults.get(CONF_SSH_KEY_CONTENT, ""),
-            visible={"field": CONF_SSH_ENABLED, "value": True},
-        ): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD, multiline=True)),
-        data_entry_flow.Optional(
-            CONF_SSH_KNOWN_HOSTS,
-            default=defaults.get(CONF_SSH_KNOWN_HOSTS, ""),
-            visible={"field": CONF_SSH_ENABLED, "value": True},
-        ): TextSelector(TextSelectorConfig(multiline=True)),
         data_entry_flow.Required(
             CONF_OBS_REMOTE_HOST,
             default=defaults.get(CONF_OBS_REMOTE_HOST, DEFAULT_OBS_REMOTE_HOST),
             visible={"field": CONF_SSH_ENABLED, "value": True},
         ): TextSelector(),
+        vol.Required(
+            CONF_WS_PORT, default=defaults.get(CONF_WS_PORT, DEFAULT_WS_PORT)
+        ): NumberSelector(NumberSelectorConfig(min=1, max=65535, mode=NumberSelectorMode.BOX)),
+        pw_key: TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+        data_entry_flow.Optional(
+            CONF_SSH_HOST_ENTRY,
+            description=(
+                {"suggested_value": defaults[CONF_SSH_HOST_ENTRY]}
+                if defaults.get(CONF_SSH_HOST_ENTRY)
+                else None
+            ),
+            visible={"field": CONF_SSH_ENABLED, "value": True},
+        ): ConfigEntrySelector(ConfigEntrySelectorConfig(integration="ssh_host")),
+        data_entry_flow.Required(
+            SECTION_SSH_MANUAL,
+            visible={"field": CONF_SSH_ENABLED, "value": True},
+        ): data_entry_flow.section(
+            vol.Schema(
+                {
+                    vol.Optional(
+                        CONF_SSH_HOST,
+                        # Older entries left it blank to mean "the OBS host".
+                        default=defaults.get(CONF_SSH_HOST) or defaults.get(CONF_HOST, ""),
+                    ): TextSelector(),
+                    vol.Required(
+                        CONF_SSH_PORT, default=defaults.get(CONF_SSH_PORT, DEFAULT_SSH_PORT)
+                    ): NumberSelector(
+                        NumberSelectorConfig(min=1, max=65535, mode=NumberSelectorMode.BOX)
+                    ),
+                    vol.Required(
+                        CONF_SSH_USERNAME,
+                        default=defaults.get(CONF_SSH_USERNAME, DEFAULT_SSH_USERNAME),
+                    ): TextSelector(),
+                    vol.Optional(
+                        CONF_SSH_KEY_PATH,
+                        default=defaults.get(CONF_SSH_KEY_PATH, DEFAULT_SSH_KEY_PATH),
+                    ): TextSelector(),
+                    vol.Optional(
+                        CONF_SSH_KEY_CONTENT, default=defaults.get(CONF_SSH_KEY_CONTENT, "")
+                    ): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.PASSWORD, multiline=True)
+                    ),
+                    vol.Optional(
+                        CONF_SSH_KNOWN_HOSTS, default=defaults.get(CONF_SSH_KNOWN_HOSTS, "")
+                    ): TextSelector(TextSelectorConfig(multiline=True)),
+                }
+            ),
+            {"collapsed": True},
+        ),
     }
 
 
@@ -156,12 +204,17 @@ class OBSConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            user_input = _flatten(user_input)
             user_input[CONF_WS_PORT] = int(user_input[CONF_WS_PORT])
             if CONF_SSH_PORT in user_input:
                 user_input[CONF_SSH_PORT] = int(user_input[CONF_SSH_PORT])
-            name = user_input.pop(CONF_NAME, None) or user_input[CONF_HOST]
+            name = user_input.pop(CONF_NAME, None)
             try:
+                _resolve_host(self.hass, user_input)
+                name = name or user_input[CONF_HOST]
                 await _async_validate(self.hass, user_input)
+            except _NoSshServer:
+                errors["base"] = "ssh_host_required"
             except OBSAuthError:
                 errors["base"] = "invalid_auth"
             except OBSSSHError:
@@ -197,6 +250,7 @@ class OBSConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reconfigure_entry()
 
         if user_input is not None:
+            user_input = _flatten(user_input)
             user_input[CONF_WS_PORT] = int(user_input[CONF_WS_PORT])
             if CONF_SSH_PORT in user_input:
                 user_input[CONF_SSH_PORT] = int(user_input[CONF_SSH_PORT])
@@ -204,7 +258,10 @@ class OBSConfigFlow(ConfigFlow, domain=DOMAIN):
                 user_input[CONF_WS_PASSWORD] = entry.data.get(CONF_WS_PASSWORD, "")
             merged = {**entry.data, **user_input}
             try:
+                _resolve_host(self.hass, merged)
                 await _async_validate(self.hass, merged)
+            except _NoSshServer:
+                errors["base"] = "ssh_host_required"
             except OBSAuthError:
                 errors["base"] = "invalid_auth"
             except OBSSSHError:

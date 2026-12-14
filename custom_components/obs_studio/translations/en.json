@@ -10,13 +10,8 @@
           "ws_port": "WebSocket port",
           "ws_password": "WebSocket password",
           "ssh_enabled": "Connect via SSH tunnel",
-          "ssh_host": "SSH host (leave blank to use OBS host)",
-          "ssh_port": "SSH port",
-          "ssh_username": "SSH username",
-          "ssh_key_path": "SSH private key path",
-          "ssh_key_content": "SSH private key (paste content)",
-          "ssh_known_hosts": "SSH server public keys (known_hosts)",
-          "obs_remote_host": "OBS host as seen from SSH server"
+          "ssh_host_entry": "SSH Host device",
+          "obs_remote_host": "OBS host"
         },
         "data_description": {
           "name": "Friendly name for this OBS instance. Determines entity ID prefix — use 'OBS Studio {hostname}' for consistent naming (e.g. 'OBS Studio ge2').",
@@ -24,11 +19,28 @@
           "ws_port": "OBS WebSocket port (default: 4455).",
           "ws_password": "Password set in OBS → Tools → WebSocket Server Settings.",
           "ssh_enabled": "Forward the OBS WebSocket port over an SSH tunnel. Useful when OBS only listens on localhost.",
-          "ssh_host": "SSH server hostname. Defaults to the OBS host when left blank.",
-          "ssh_key_path": "Absolute path to the SSH private key file on this Home Assistant instance. Used when key content is not provided.",
-          "ssh_key_content": "Paste the PEM-encoded private key directly. Takes precedence over the key path when provided.",
-          "ssh_known_hosts": "Paste the known_hosts entry for the SSH server (e.g. from `ssh-keyscan`). Leave blank to skip host key verification.",
-          "obs_remote_host": "Hostname/IP of OBS as seen from the SSH server. Usually `localhost`."
+          "obs_remote_host": "Address of OBS as seen from the SSH server, usually localhost.",
+          "ssh_host_entry": "An SSH host set up with the SSH Host integration. When set, the manual SSH settings are ignored."
+        },
+        "sections": {
+          "ssh_manual": {
+            "name": "Manual SSH settings",
+            "description": "Only used when no SSH Host device is selected.",
+            "data": {
+              "ssh_host": "SSH host",
+              "ssh_port": "SSH port",
+              "ssh_username": "SSH username",
+              "ssh_key_path": "SSH private key path",
+              "ssh_key_content": "SSH private key (paste content)",
+              "ssh_known_hosts": "SSH server public keys (known_hosts)"
+            },
+            "data_description": {
+              "ssh_host": "The SSH server to tunnel through.",
+              "ssh_key_path": "Absolute path to the SSH private key file on this Home Assistant instance. Used when key content is not provided.",
+              "ssh_key_content": "Paste the PEM-encoded private key directly. Takes precedence over the key path when provided.",
+              "ssh_known_hosts": "Paste the known_hosts entry for the SSH server (e.g. from `ssh-keyscan`). Leave blank to skip host key verification."
+            }
+          }
         }
       },
       "reconfigure": {
@@ -39,13 +51,30 @@
           "ws_port": "WebSocket port",
           "ws_password": "WebSocket password (blank = keep current)",
           "ssh_enabled": "Connect via SSH tunnel",
-          "ssh_host": "SSH host",
-          "ssh_port": "SSH port",
-          "ssh_username": "SSH username",
-          "ssh_key_path": "SSH private key path",
-          "ssh_key_content": "SSH private key (paste content)",
-          "ssh_known_hosts": "SSH server public keys (known_hosts)",
-          "obs_remote_host": "OBS host as seen from SSH server"
+          "ssh_host_entry": "SSH Host device",
+          "obs_remote_host": "OBS host"
+        },
+        "data_description": {
+          "ssh_host_entry": "An SSH host set up with the SSH Host integration. When set, the manual SSH settings are ignored.",
+          "obs_remote_host": "Address of OBS as seen from the SSH server, usually localhost.",
+          "host": "Hostname or IP of the machine running OBS Studio."
+        },
+        "sections": {
+          "ssh_manual": {
+            "name": "Manual SSH settings",
+            "description": "Only used when no SSH Host device is selected.",
+            "data": {
+              "ssh_host": "SSH host",
+              "ssh_port": "SSH port",
+              "ssh_username": "SSH username",
+              "ssh_key_path": "SSH private key path",
+              "ssh_key_content": "SSH private key (paste content)",
+              "ssh_known_hosts": "SSH server public keys (known_hosts)"
+            },
+            "data_description": {
+              "ssh_host": "The SSH server to tunnel through."
+            }
+          }
         }
       },
       "reauth_confirm": {
@@ -60,7 +89,8 @@
       "cannot_connect": "Failed to connect to OBS WebSocket. Check the host, port, and that OBS is running.",
       "invalid_auth": "Authentication failed. Check the WebSocket password in OBS.",
       "ssh_error": "SSH tunnel could not be established. Check the SSH credentials and key path.",
-      "unknown": "Unexpected error. Check the Home Assistant logs."
+      "unknown": "Unexpected error. Check the Home Assistant logs.",
+      "ssh_host_required": "Select an SSH Host device or enter an SSH host under Manual SSH settings."
     },
     "abort": {
       "already_configured": "This OBS instance is already configured.",

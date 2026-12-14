@@ -6,6 +6,9 @@ import asyncio
 import logging
 
 import asyncssh
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 
 from .exceptions import OBSSSHError
 
@@ -164,3 +167,139 @@ class OBSSSHTunnel:
             _LOGGER.info("SSH tunnel to %s is down – reconnecting…", self._ssh_host)
             return await self.async_start()
         return self.local_port  # type: ignore[return-value]
+
+
+class SshHostTunnel:
+    """Tunnel through a shared SSH Host device (the ssh_host integration).
+
+    Same interface as OBSSSHTunnel. The SSH connection belongs to the SSH Host
+    entry; this class only owns the port forward. Nothing is imported from
+    ssh_host, so OBS Studio also works without it.
+    """
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        ssh_host_entry_id: str,
+        obs_remote_host: str,
+        obs_remote_port: int,
+    ) -> None:
+        self._hass = hass
+        self._entry_id = ssh_host_entry_id
+        self._obs_remote_host = obs_remote_host
+        self._obs_remote_port = obs_remote_port
+        self._listener: asyncssh.SSHListener | None = None
+        self._host = None
+
+    def _resolve(self):
+        entry = self._hass.config_entries.async_get_entry(self._entry_id)
+        if entry is None or entry.domain != "ssh_host":
+            raise OBSSSHError("The selected SSH host no longer exists")
+        if entry.state is not ConfigEntryState.LOADED:
+            raise OBSSSHError(f"SSH host {entry.title} is not loaded")
+        return entry.runtime_data
+
+    @property
+    def local_port(self) -> int | None:
+        """Return the local port of the forward, or None."""
+        if self._listener is None:
+            return None
+        try:
+            return self._listener.get_port()
+        except Exception:
+            return None
+
+    @property
+    def is_alive(self) -> bool:
+        """Return True while the forward and the shared connection are up."""
+        return (
+            self._listener is not None
+            and self._host is not None
+            and self._host.is_connected
+            and self._host is self._current_host()
+        )
+
+    def _current_host(self):
+        try:
+            return self._resolve()
+        except OBSSSHError:
+            return None
+
+    async def async_start(self) -> int:
+        """Forward a local port through the SSH host."""
+        await self.async_stop()
+        host = self._resolve()
+        try:
+            async with asyncio.timeout(20):
+                self._listener = await host.async_forward_local_port(
+                    self._obs_remote_host, self._obs_remote_port
+                )
+        except TimeoutError as err:
+            raise OBSSSHError(f"SSH tunnel through {host.label} timed out") from err
+        except HomeAssistantError as err:
+            raise OBSSSHError(f"SSH tunnel through {host.label} failed: {err}") from err
+        self._host = host
+        port = self._listener.get_port()
+        _LOGGER.debug(
+            "SSH tunnel active: 127.0.0.1:%s → %s:%s (via %s)",
+            port,
+            self._obs_remote_host,
+            self._obs_remote_port,
+            host.label,
+        )
+        return port
+
+    async def async_stop(self) -> None:
+        """Close the port forward; the shared connection stays open."""
+        if self._listener is not None:
+            try:
+                self._listener.close()
+            except Exception:
+                pass
+            self._listener = None
+        self._host = None
+
+    async def async_ensure_alive(self) -> int:
+        """Forward again when the shared connection dropped or was replaced."""
+        if not self.is_alive:
+            _LOGGER.info("SSH tunnel via SSH host is down – reconnecting…")
+            return await self.async_start()
+        return self.local_port  # type: ignore[return-value]
+
+
+def build_tunnel(
+    hass: HomeAssistant, data: dict, ws_host: str, ws_port: int
+) -> OBSSSHTunnel | SshHostTunnel | None:
+    """Return the tunnel configured in ``data``, or None for a direct connection."""
+    from .const import (
+        CONF_OBS_REMOTE_HOST,
+        CONF_SSH_ENABLED,
+        CONF_SSH_HOST,
+        CONF_SSH_HOST_ENTRY,
+        CONF_SSH_KEY_CONTENT,
+        CONF_SSH_KEY_PATH,
+        CONF_SSH_KNOWN_HOSTS,
+        CONF_SSH_PORT,
+        CONF_SSH_USERNAME,
+        DEFAULT_OBS_REMOTE_HOST,
+        DEFAULT_SSH_ENABLED,
+        DEFAULT_SSH_KEY_PATH,
+        DEFAULT_SSH_PORT,
+        DEFAULT_SSH_USERNAME,
+    )
+
+    if not data.get(CONF_SSH_ENABLED, DEFAULT_SSH_ENABLED):
+        return None
+    remote_host = data.get(CONF_OBS_REMOTE_HOST, DEFAULT_OBS_REMOTE_HOST)
+    if data.get(CONF_SSH_HOST_ENTRY):
+        return SshHostTunnel(hass, data[CONF_SSH_HOST_ENTRY], remote_host, ws_port)
+    return OBSSSHTunnel(
+        ssh_host=data.get(CONF_SSH_HOST) or ws_host,
+        ssh_port=int(data.get(CONF_SSH_PORT, DEFAULT_SSH_PORT)),
+        ssh_username=data.get(CONF_SSH_USERNAME, DEFAULT_SSH_USERNAME),
+        ssh_key_path=data.get(CONF_SSH_KEY_PATH) or DEFAULT_SSH_KEY_PATH,
+        ssh_key_content=data.get(CONF_SSH_KEY_CONTENT) or None,
+        ssh_known_hosts=data.get(CONF_SSH_KNOWN_HOSTS) or None,
+        obs_remote_host=remote_host,
+        obs_remote_port=ws_port,
+    )

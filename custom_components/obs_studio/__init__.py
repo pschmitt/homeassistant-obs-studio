@@ -15,22 +15,9 @@ from homeassistant.util import slugify
 
 from .api import OBSClient
 from .const import (
-    CONF_OBS_REMOTE_HOST,
-    CONF_SSH_ENABLED,
-    CONF_SSH_HOST,
-    CONF_SSH_KEY_CONTENT,
-    CONF_SSH_KEY_PATH,
-    CONF_SSH_KNOWN_HOSTS,
-    CONF_SSH_PORT,
-    CONF_SSH_USERNAME,
     CONF_WS_PASSWORD,
     CONF_WS_PORT,
-    DEFAULT_OBS_REMOTE_HOST,
     DEFAULT_REQUEST_TIMEOUT,
-    DEFAULT_SSH_ENABLED,
-    DEFAULT_SSH_KEY_PATH,
-    DEFAULT_SSH_PORT,
-    DEFAULT_SSH_USERNAME,
     DEFAULT_WS_PORT,
     DOMAIN,
     PLATFORMS,
@@ -39,7 +26,7 @@ from .coordinator import OBSCoordinator
 from .events import OBSEventListener
 from .file_watcher import OBSFileWatcher
 from .services import async_setup_services, async_update_set_scene_options
-from .ssh_tunnel import OBSSSHTunnel
+from .ssh_tunnel import OBSSSHTunnel, SshHostTunnel, build_tunnel
 from .template_renderer import OBSTemplateRenderer
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,7 +40,7 @@ class OBSRuntimeData:
     coordinator: OBSCoordinator
     renderer: OBSTemplateRenderer
     file_watcher: OBSFileWatcher
-    ssh_tunnel: OBSSSHTunnel | None
+    ssh_tunnel: OBSSSHTunnel | SshHostTunnel | None
     event_listener: OBSEventListener | None
     # Serialises read-modify-write input audio services for this entry.
     audio_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -128,28 +115,13 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: OBSConfigEntry) -
         config_entry.entry_id,
     )
 
-    ssh_tunnel: OBSSSHTunnel | None = None
+    ssh_tunnel: OBSSSHTunnel | SshHostTunnel | None = None
     ws_host: str = config_entry.data[CONF_HOST]
     ws_port: int = config_entry.data.get(CONF_WS_PORT, DEFAULT_WS_PORT)
 
-    if config_entry.data.get(CONF_SSH_ENABLED, DEFAULT_SSH_ENABLED):
-        ssh_host = config_entry.data.get(CONF_SSH_HOST) or ws_host
-        _LOGGER.debug(
-            "OBS SSH tunnel: %s → %s:%s",
-            ssh_host,
-            config_entry.data.get(CONF_OBS_REMOTE_HOST, DEFAULT_OBS_REMOTE_HOST),
-            ws_port,
-        )
-        ssh_tunnel = OBSSSHTunnel(
-            ssh_host=ssh_host,
-            ssh_port=config_entry.data.get(CONF_SSH_PORT, DEFAULT_SSH_PORT),
-            ssh_username=config_entry.data.get(CONF_SSH_USERNAME, DEFAULT_SSH_USERNAME),
-            ssh_key_path=config_entry.data.get(CONF_SSH_KEY_PATH) or DEFAULT_SSH_KEY_PATH,
-            ssh_key_content=config_entry.data.get(CONF_SSH_KEY_CONTENT) or None,
-            ssh_known_hosts=config_entry.data.get(CONF_SSH_KNOWN_HOSTS) or None,
-            obs_remote_host=config_entry.data.get(CONF_OBS_REMOTE_HOST, DEFAULT_OBS_REMOTE_HOST),
-            obs_remote_port=ws_port,
-        )
+    ssh_tunnel = build_tunnel(hass, dict(config_entry.data), ws_host, ws_port)
+    if ssh_tunnel is not None:
+        _LOGGER.debug("OBS SSH tunnel (%s) to port %s", type(ssh_tunnel).__name__, ws_port)
         ws_host = "127.0.0.1"
         ws_port = 0  # Filled by the coordinator after the tunnel connects.
 

@@ -9,8 +9,12 @@ installs its `obsws-python` dependency automatically.
 For a server reachable from Home Assistant over the network, use its host,
 port and WebSocket password in the integration's config flow. The integration
 also supports an SSH tunnel if OBS listens only on localhost. Enable the
-SSH tunnel option, provide the remote SSH host, user and a pre-authorized
-key path (the default is `/config/.ssh/id_ed25519`), and keep the OBS remote
-host set to localhost. The key's public half must be in the remote account's
-`~/.ssh/authorized_keys`; configure host-key verification in the integration
-options where available. Do not expose OBS WebSocket without authentication.
+SSH tunnel option and pick an
+[SSH Host](https://github.com/pschmitt/homeassistant-ssh-host) device, which
+holds the SSH server, user, key and pinned host key. The OBS host is then the
+address of OBS as seen from that server, usually `localhost`.
+
+Without SSH Host, open **Manual SSH settings** and enter the SSH host, user and
+a pre-authorized key path (the default is `/config/.ssh/id_ed25519`). The key's
+public half must be in the remote account's `~/.ssh/authorized_keys`; paste the
+server's known_hosts line to verify its host key. Do not expose OBS WebSocket without authentication.
