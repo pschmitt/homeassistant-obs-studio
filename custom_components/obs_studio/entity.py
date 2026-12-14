@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import CONF_SSH_HOST_ENTRY, DOMAIN
 from .coordinator import OBSCoordinator
 
 
@@ -29,4 +32,18 @@ class OBSEntity(CoordinatorEntity[OBSCoordinator]):
             model="OBS Studio",
             sw_version=data.obs_version if data else None,
             hw_version=data.platform_description if data else None,
+            **ssh_host_via_device(self.hass, entry.data.get(CONF_SSH_HOST_ENTRY)),
         )
+
+
+def ssh_host_via_device(hass, entry_id: str | None) -> dict[str, Any]:
+    """Return DeviceInfo keys linking to the SSH Host device it goes through."""
+    if not entry_id:
+        return {}
+    device = dr.async_get(hass).async_get_device(identifiers={("ssh_host", entry_id)})
+    if device is None:
+        return {}
+    # HA 2026.12 links by device id; older versions take the identifier.
+    if "via_device_id" in DeviceInfo.__annotations__:
+        return {"via_device_id": device.id}
+    return {"via_device": ("ssh_host", entry_id)}
