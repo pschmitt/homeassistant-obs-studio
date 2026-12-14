@@ -40,7 +40,12 @@ def ssh_host_via_device(hass, entry_id: str | None) -> dict[str, Any]:
     """Return DeviceInfo keys linking to the SSH Host device it goes through."""
     if not entry_id:
         return {}
-    device = dr.async_get(hass).async_get_device(identifiers={("ssh_host", entry_id)})
+    registry = dr.async_get(hass)
+    identifier = ("ssh_host", entry_id)
+    if hasattr(registry, "async_get_device_by_identifier"):  # HA 2026.12+
+        device = registry.async_get_device_by_identifier(identifier, entry_id)
+    else:
+        device = registry.async_get_device(identifiers={identifier})
     if device is None:
         return {}
     # HA 2026.12 links by device id; older versions take the identifier.
