@@ -119,7 +119,9 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: OBSConfigEntry) -
     ws_host: str = config_entry.data[CONF_HOST]
     ws_port: int = config_entry.data.get(CONF_WS_PORT, DEFAULT_WS_PORT)
 
-    ssh_tunnel = build_tunnel(hass, dict(config_entry.data), ws_host, ws_port)
+    ssh_tunnel = build_tunnel(
+        hass, dict(config_entry.data), ws_host, ws_port, owner=config_entry.title
+    )
     if ssh_tunnel is not None:
         _LOGGER.debug("OBS SSH tunnel (%s) to port %s", type(ssh_tunnel).__name__, ws_port)
         ws_host = "127.0.0.1"
