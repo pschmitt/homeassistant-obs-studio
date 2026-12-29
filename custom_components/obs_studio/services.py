@@ -187,6 +187,18 @@ def async_update_set_scene_options(hass: HomeAssistant) -> None:
     )
 
 
+def _config_entry_ids(device: dr.DeviceEntry) -> set[str]:
+    """Return the IDs of the config entries a device belongs to.
+
+    A device belongs to a single config entry since HA Core 2026.8, and reading
+    config_entries is deprecated. It is still the way to read a device from before
+    that split (a composite device), and the only one on older versions.
+    """
+    if getattr(device, "is_composite_device", True):
+        return set(device.config_entries)
+    return {device.config_entry_id}
+
+
 def _get_entry(hass: HomeAssistant, call: ServiceCall) -> ConfigEntry:
     """Return the OBS config entry for this service call.
 
@@ -220,7 +232,7 @@ def _get_entry(hass: HomeAssistant, call: ServiceCall) -> ConfigEntry:
         for device_id in target_device_ids:
             device_entry = device_reg.async_get(device_id)
             if device_entry:
-                for entry_id in device_entry.config_entries:
+                for entry_id in _config_entry_ids(device_entry):
                     entry = hass.config_entries.async_get_entry(entry_id)
                     if entry and entry.domain == DOMAIN and entry.state is ConfigEntryState.LOADED:
                         return entry
