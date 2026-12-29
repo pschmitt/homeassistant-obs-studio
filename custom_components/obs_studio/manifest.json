@@ -1,6 +1,9 @@
 {
   "domain": "obs_studio",
   "name": "OBS Studio",
+  "after_dependencies": [
+    "ssh_host"
+  ],
   "codeowners": [
     "@pschmitt"
   ],
